@@ -1,0 +1,18 @@
+[
+  {
+    "source_id": "mtg-2026-12-14-bad",
+    "failed_stage": "input_validation",
+    "error_type": "ValidationError",
+    "message": "Input/output schema validation failed \u2014 meeting_date: Value error, meeting_date must be ISO 8601 YYYY-MM-DD; participants: Input should be a valid list; transcript_text: Field required",
+    "slack_called": false,
+    "recorded_at": "2026-12-16T09:03:00Z"
+  },
+  {
+    "source_id": "mtg-2026-12-14-002",
+    "failed_stage": "deduplication",
+    "error_type": "DuplicateSourceError",
+    "message": "Duplicate source_id: mtg-2026-12-14-002 (already processed; skipped LLM and Slack calls).",
+    "slack_called": false,
+    "recorded_at": "2026-12-16T09:03:00Z"
+  }
+]

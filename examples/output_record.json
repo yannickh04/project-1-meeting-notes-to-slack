@@ -1,0 +1,42 @@
+{
+  "source_id": "mtg-2026-12-14-002",
+  "status": "delivered",
+  "processed_at": "2026-12-16T08:56:19Z",
+  "provider_used": "cohere",
+  "model_snapshot": "command-a-03-2025",
+  "response_id": "ac5d9bbf-faab-46a8-b674-2a9c139b2705",
+  "cost_summary": {
+    "llm_input_tokens": 1127,
+    "llm_output_tokens": 145,
+    "llm_total_tokens": 1272,
+    "llm_cost_usd": 0.004267,
+    "total_cost_usd": 0.004267
+  },
+  "slack_post": {
+    "ok": true,
+    "channel": "C08EXAMPLE1",
+    "ts": "1797411378.824289"
+  },
+  "scheduled_reminders": [
+    {
+      "task": "Finalize the Slack API wrapper",
+      "owner": "Yannick",
+      "needs_owner_review": false,
+      "due_date": "2026-12-21",
+      "reminder_scheduled": true,
+      "scheduled_message_id": "Q0CSN2PA55M",
+      "post_at": 1797840000,
+      "skip_reason": null
+    },
+    {
+      "task": "Check the rate limit docs",
+      "owner": "Unassigned (needs review)",
+      "needs_owner_review": true,
+      "due_date": null,
+      "reminder_scheduled": false,
+      "scheduled_message_id": null,
+      "post_at": null,
+      "skip_reason": "missing_due_date"
+    }
+  ]
+}

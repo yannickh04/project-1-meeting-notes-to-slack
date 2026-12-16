@@ -1,0 +1,10 @@
+{
+  "source_id": "mtg-2026-12-14-002",
+  "meeting_title": "Weekly Client Check-in",
+  "meeting_date": "2026-12-14",
+  "participants": [
+    "Yannick",
+    "Sarah"
+  ],
+  "transcript_text": "We decided to freeze scope for Project 1. Yannick will finalize the Slack API wrapper by 2026-12-21 as high priority. Someone should also check the rate limit docs, no deadline yet."
+}

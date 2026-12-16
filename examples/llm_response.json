@@ -1,0 +1,31 @@
+{
+  "source_id": "mtg-2026-12-14-002",
+  "provider_used": "cohere",
+  "model_snapshot": "command-a-03-2025",
+  "response_id": "ac5d9bbf-faab-46a8-b674-2a9c139b2705",
+  "usage": {
+    "input_tokens": 1127,
+    "output_tokens": 145,
+    "total_tokens": 1272
+  },
+  "extraction": {
+    "summary": "The team decided to freeze the scope for Project 1. Yannick was assigned to finalize the Slack API wrapper by 2026-12-21 as high priority. An additional unassigned task was noted to check the rate limit docs.",
+    "decisions": [
+      "Freeze scope for Project 1."
+    ],
+    "action_items": [
+      {
+        "task": "Finalize the Slack API wrapper",
+        "owner": "Yannick",
+        "due_date": "2026-12-21",
+        "priority": "high"
+      },
+      {
+        "task": "Check the rate limit docs",
+        "owner": null,
+        "due_date": null,
+        "priority": "unknown"
+      }
+    ]
+  }
+}
