@@ -129,9 +129,11 @@ All exact token counts are passed into `TokenBudgetManager`, which deterministic
   2. `POST https://slack.com/api/chat.scheduleMessage` — Schedules a reminder message for each action item with a valid future `due_date`.
 
 ### Deterministic Delivery Rules
+* **Grounding Guardrail (Anti-Hallucination):** Before formatting or calling Slack, deterministic Python verifies that each `owner` matches a name in `InputPayload.participants` (case-insensitive) and that each `due_date` string literally appears in `InputPayload.transcript_text`. Any unverified `owner` or ungrounded `due_date` is sanitized to `null` with a logged warning so hallucinations never reach Slack.
 * If `owner` is `null` -> format as `Unassigned (needs review)` and set `needs_owner_review: true`.
 * If `due_date` is `null` or in the past (`<= now`) -> skip `chat.scheduleMessage`, set `reminder_scheduled: false`, and note `[No valid due date — reminder skipped]` in the Slack post.
-* If `due_date` is in the future -> compute Unix timestamp `post_at` (09:00 local time on `due_date`) and call `chat.scheduleMessage`.
+* If `due_date` is in the future -> compute Unix timestamp `post_at` for **09:00 `Europe/Berlin`** (configurable via `REMINDER_TIMEZONE` using Python's `zoneinfo.ZoneInfo`) on `due_date` and call `chat.scheduleMessage`.
+* **Partial Failure Policy:** If `chat.postMessage` succeeds (the brief is live in Slack) but `chat.scheduleMessage` fails for one or more items, the integration records `reminder_scheduled: false` with `skip_reason: "schedule_failed: <error>"`, sets overall `status: "partial_delivery"`, logs the failure to `examples/failure_evidence.json`, and still marks `source_id` processed so retries never double-post the main brief.
 
 ### Example Valid Output Evidence (`examples/output_record.json`)
 ```json

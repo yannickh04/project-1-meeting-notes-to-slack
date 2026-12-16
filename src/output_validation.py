@@ -79,3 +79,41 @@ class LLMExtraction(BaseModel):
         if len(cleaned) > 300:
             raise ValueError("summary must be at most 300 characters")
         return cleaned
+
+
+def ground_extraction(
+    extraction: LLMExtraction,
+    *,
+    participants: list[str],
+    transcript_text: str,
+) -> tuple[LLMExtraction, list[str]]:
+    """Deterministically verify LLM owners against participants and due_dates against transcript_text.
+
+    Any unverified owner or ungrounded due_date is sanitized to None and reported in warnings.
+    """
+    valid_participants = {name.strip().lower() for name in participants if name.strip()}
+    warnings: list[str] = []
+    sanitized_items: list[ActionItem] = []
+
+    for item in extraction.action_items:
+        owner = item.owner
+        due_date = item.due_date
+
+        if owner is not None and owner.strip().lower() not in valid_participants:
+            warnings.append(
+                f"Owner '{owner}' for task '{item.task}' is not in participants; sanitized to null."
+            )
+            owner = None
+
+        if due_date is not None and due_date not in transcript_text:
+            warnings.append(
+                f"Due date '{due_date}' for task '{item.task}' does not appear in transcript; sanitized to null."
+            )
+            due_date = None
+
+        sanitized_items.append(
+            item.model_copy(update={"owner": owner, "due_date": due_date})
+        )
+
+    sanitized = extraction.model_copy(update={"action_items": sanitized_items})
+    return sanitized, warnings

@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import ValidationError
@@ -46,7 +47,9 @@ def _make_mock_response(
 def test_successful_post_message_and_schedule_message_for_future_date() -> None:
     """Valid extraction posts brief with source_id footer and schedules future 09:00 reminder."""
     fixed_now = datetime(2026, 12, 14, 10, 0, 0, tzinfo=timezone.utc)
-    expected_post_at = int(datetime(2026, 12, 16, 9, 0, 0, tzinfo=timezone.utc).timestamp())
+    expected_post_at = int(
+        datetime(2026, 12, 16, 9, 0, 0, tzinfo=ZoneInfo("Europe/Berlin")).timestamp()
+    )
 
     extraction = LLMExtraction(
         summary="Team aligned on freezing scope for Project 1.",
@@ -341,13 +344,26 @@ def test_strict_enum_and_due_date_helpers() -> None:
         ActionItem(task="Invalid priority", priority="urgent")  # type: ignore[arg-type]
 
     local_now = datetime(2026, 12, 14, 8, 59, 0)
-    # Same day 09:00 is still in the future relative to 08:59
-    ts_future = compute_due_reminder_timestamp("2026-12-14", now=local_now)
+    # Same day 09:00 Europe/Berlin is still in the future relative to 08:59 Europe/Berlin
+    ts_future = compute_due_reminder_timestamp(
+        "2026-12-14",
+        now=local_now,
+        timezone_name="Europe/Berlin",
+    )
     assert ts_future is not None
-    assert ts_future > int(local_now.replace(tzinfo=datetime.now().astimezone().tzinfo).timestamp())
+    assert ts_future == int(
+        datetime(2026, 12, 14, 9, 0, 0, tzinfo=ZoneInfo("Europe/Berlin")).timestamp()
+    )
 
     # Same day 09:00 is in the past relative to 09:00
-    assert compute_due_reminder_timestamp("2026-12-14", now=datetime(2026, 12, 14, 9, 0, 0)) is None
+    assert (
+        compute_due_reminder_timestamp(
+            "2026-12-14",
+            now=datetime(2026, 12, 14, 9, 0, 0),
+            timezone_name="Europe/Berlin",
+        )
+        is None
+    )
 
 
 def test_exponential_backoff_with_jitter_helper_bounds() -> None:
@@ -374,3 +390,45 @@ def test_exponential_backoff_with_jitter_helper_bounds() -> None:
     assert result == "ok"
     assert attempts == 3
     assert recorded_sleeps == [1.0, 2.0]
+
+
+def test_partial_delivery_when_post_succeeds_but_reminder_fails() -> None:
+    """If chat.postMessage succeeds but chat.scheduleMessage fails, status is partial_delivery."""
+    fixed_now = datetime(2026, 12, 14, 10, 0, 0, tzinfo=ZoneInfo("Europe/Berlin"))
+    extraction = LLMExtraction(
+        summary="Scope frozen for Project 1.",
+        decisions=["Freeze scope."],
+        action_items=[
+            ActionItem(
+                task="Finalize wrapper",
+                owner="Yannick",
+                due_date="2026-12-21",
+                priority=Priority.HIGH,
+            )
+        ],
+    )
+
+    mock_session = MagicMock()
+    mock_session.post.side_effect = [
+        _make_mock_response(200, {"ok": True, "channel": "C08EXAMPLE1", "ts": "1797411378.000100"}),
+        _make_mock_response(200, {"ok": False, "error": "time_in_past"}),
+    ]
+
+    client = SlackClient(bot_token="xoxb-test-token", session=mock_session, sleep_fn=lambda _: None)
+    result = client.deliver_extraction(
+        channel_id="C08EXAMPLE1",
+        source_id="mtg-2026-12-14-partial",
+        meeting_title="Partial Failure Check",
+        meeting_date="2026-12-14",
+        extraction=extraction,
+        now=fixed_now,
+        timezone_name="Europe/Berlin",
+    )
+
+    assert result.status == "partial_delivery"
+    assert result.slack_post.ok is True
+    assert len(result.scheduled_reminders) == 1
+    assert result.scheduled_reminders[0].reminder_scheduled is False
+    assert result.scheduled_reminders[0].skip_reason is not None
+    assert "schedule_failed:" in result.scheduled_reminders[0].skip_reason
+    assert "time_in_past" in result.scheduled_reminders[0].skip_reason

@@ -49,6 +49,7 @@ class Config:
 
     openai_model: str = "gpt-4o-mini"
     cohere_model: str = "command-a-03-2025"
+    reminder_timezone: str = "Europe/Berlin"
 
     daily_budget_usd: float = 1.00
     request_timeout_sec: int = 15
@@ -76,6 +77,7 @@ class Config:
             slack_channel_id=env.get("SLACK_CHANNEL_ID", ""),
             openai_model=env.get("OPENAI_MODEL", "gpt-4o-mini"),
             cohere_model=env.get("COHERE_MODEL", "command-a-03-2025"),
+            reminder_timezone=env.get("REMINDER_TIMEZONE", "Europe/Berlin"),
             daily_budget_usd=float(env.get("DAILY_BUDGET_USD", "1.00")),
             request_timeout_sec=int(
                 env.get("REQUEST_TIMEOUT_SEC", str(defaults["request_timeout_sec"]))

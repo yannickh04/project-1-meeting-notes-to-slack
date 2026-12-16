@@ -48,7 +48,7 @@ See [contracts.md](contracts.md) for the complete Input, LLM, Output, and Failur
 ## Running the Integration & Tests
 
 ```bash
-# Run all 22 unit and mocked integration tests (no live credentials required)
+# Run all 25 unit and mocked integration tests (no live credentials required)
 pytest -v
 
 # Run the full end-to-end workflow (validates, extracts via LLM, posts to Slack, saves evidence)
@@ -82,8 +82,8 @@ python -m src.integration --input examples/input_invalid.json   # Missing/invali
 * [examples/input_valid.json](examples/input_valid.json) — Valid transcript input fixture (secret-free; uses `SLACK_CHANNEL_ID` from `.env`).
 * [examples/input_invalid.json](examples/input_invalid.json) — Invalid input fixture (bad date format, wrong `participants` type, missing `transcript_text`).
 * [examples/llm_response.json](examples/llm_response.json) — Validated live LLM extraction with `provider_used`, `model_snapshot`, `response_id`, and exact token counts.
-* [examples/output_record.json](examples/output_record.json) — Live Slack delivery record with `ts`, scheduled reminder (`Owner: Yannick`, `Due: 2026-12-21`, `scheduled_message_id: Q0CSN2PA55M`), skipped unassigned reminder, and cost summary.
-* [examples/failure_evidence.json](examples/failure_evidence.json) — Structured failure logs for blocked runs (`input_validation` and `deduplication`, both with `slack_called: false`).
+* [examples/output_record.json](examples/output_record.json) — Live Slack delivery record with `ts`, scheduled reminder (`Owner: Yannick`, `Due: 2026-12-21` at `09:00 Europe/Berlin`, `scheduled_message_id: Q0CSN2PA55M`), skipped unassigned reminder, and cost summary.
+* [examples/failure_evidence.json](examples/failure_evidence.json) — Structured failure logs for 4 failure cases (`input_validation`, `deduplication`, malformed `llm_extraction` — all with `slack_called: false` — plus `slack_delivery` `invalid_auth`).
 
 ## Extras Included (Beyond Core Project 1 Scope)
 

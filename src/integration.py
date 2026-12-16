@@ -26,6 +26,7 @@ from src.llm_transform import (
     LLMTransformResult,
     LLMValidationError,
 )
+from src.output_validation import ground_extraction
 from src.resilience import CircuitBreakerOpenError
 
 logger = logging.getLogger("project1.integration")
@@ -191,7 +192,15 @@ def run_integration(
         f"tokens={llm_result.total_tokens})"
     )
 
-    # [3/5] Trust Boundary 3: Output Validation & Daily Budget Check
+    # [3/5] Trust Boundary 3: Output Grounding, Schema & Daily Budget Check
+    grounded_extraction, grounding_warnings = ground_extraction(
+        llm_result.extraction,
+        participants=payload.participants,
+        transcript_text=payload.transcript_text,
+    )
+    for warning in grounding_warnings:
+        logger.warning("[3/5] Grounding guardrail: %s", warning)
+
     try:
         budget.record_llm(
             model=llm_result.model_snapshot,
@@ -212,16 +221,17 @@ def run_integration(
 
     cost_summary = budget.get_summary()
     logger.info(
-        "[3/5] Output schema & budget OK (cost=$%.6f / $%.2f)",
+        "[3/5] Output grounding & budget OK (warnings=%d, cost=$%.6f / $%.2f)",
+        len(grounding_warnings),
         cost_summary["total_cost_usd"],
         cfg.daily_budget_usd,
     )
     print(
-        f"[3/5] Output schema & budget check ... OK "
-        f"(cost=${cost_summary['total_cost_usd']:.6f} / ${cfg.daily_budget_usd:.2f})"
+        f"[3/5] Output grounding & budget check ... OK "
+        f"(warnings={len(grounding_warnings)}, cost=${cost_summary['total_cost_usd']:.6f} / ${cfg.daily_budget_usd:.2f})"
     )
 
-    # Save validated LLM response evidence
+    # Save validated & grounded LLM response evidence
     llm_evidence = {
         "source_id": payload.source_id,
         "provider_used": llm_result.provider_used,
@@ -232,7 +242,8 @@ def run_integration(
             "output_tokens": llm_result.output_tokens,
             "total_tokens": llm_result.total_tokens,
         },
-        "extraction": llm_result.extraction.model_dump(mode="json"),
+        "grounding_warnings": grounding_warnings,
+        "extraction": grounded_extraction.model_dump(mode="json"),
     }
     _write_json(llm_out_path, llm_evidence)
 
@@ -263,7 +274,8 @@ def run_integration(
                 source_id=payload.source_id,
                 meeting_title=payload.meeting_title,
                 meeting_date=payload.meeting_date,
-                extraction=llm_result.extraction,
+                extraction=grounded_extraction,
+                timezone_name=cfg.reminder_timezone,
             )
         except (SlackAPIError, CircuitBreakerOpenError) as exc:
             record_failure_evidence(
@@ -277,7 +289,20 @@ def run_integration(
             print(f"[4/5] FAILED at slack_delivery — {format_user_error(exc)}")
             raise
 
+        # Mark processed even on partial_delivery so retries never double-post the main brief
         store.mark_processed(payload.source_id)
+        if delivery.status == "partial_delivery":
+            for failed_rem in delivery.scheduled_reminders:
+                if failed_rem.skip_reason and failed_rem.skip_reason.startswith("schedule_failed:"):
+                    record_failure_evidence(
+                        fail_out_path,
+                        source_id=payload.source_id,
+                        failed_stage="slack_reminder",
+                        exc=SlackAPIError(
+                            f"Reminder failed for '{failed_rem.task}': {failed_rem.skip_reason}"
+                        ),
+                        slack_called=True,
+                    )
         scheduled_count = sum(1 for r in delivery.scheduled_reminders if r.reminder_scheduled)
         logger.info(
             "[4/5] Slack delivery OK (channel=%s, ts=%s, reminders=%d/%d)",

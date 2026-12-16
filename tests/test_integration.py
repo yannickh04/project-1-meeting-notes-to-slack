@@ -459,3 +459,102 @@ def test_slack_api_failure_records_evidence_and_does_not_mark_duplicate(tmp_path
     assert evidence[0]["failed_stage"] == "slack_delivery"
     assert evidence[0]["slack_called"] is True
     assert "invalid_auth" in evidence[0]["message"]
+
+
+def test_grounding_sanitizes_unverified_owner_and_ungrounded_due_date() -> None:
+    """Deterministic grounding downgrades hallucinated owners and ungrounded due_dates to None."""
+    from src.output_validation import ground_extraction
+
+    extraction = LLMExtraction(
+        summary="Team sync.",
+        decisions=[],
+        action_items=[
+            ActionItem(
+                task="Finalize the Slack API wrapper",
+                owner="yannick",  # valid (case-insensitive match)
+                due_date="2026-12-21",  # appears in transcript
+                priority=Priority.HIGH,
+            ),
+            ActionItem(
+                task="Hallucinated assignment",
+                owner="GhostPerson",  # NOT in participants
+                due_date="2026-12-29",  # NOT in transcript
+                priority=Priority.MEDIUM,
+            ),
+        ],
+    )
+
+    grounded, warnings = ground_extraction(
+        extraction,
+        participants=["Yannick", "Sarah"],
+        transcript_text="Yannick will finalize the Slack API wrapper by 2026-12-21.",
+    )
+
+    assert len(warnings) == 2
+    assert grounded.action_items[0].owner == "yannick"
+    assert grounded.action_items[0].due_date == "2026-12-21"
+    assert grounded.action_items[1].owner is None
+    assert grounded.action_items[1].due_date is None
+
+
+def test_partial_delivery_marks_source_processed_and_logs_reminder_failure(tmp_path: Path) -> None:
+    """On partial_delivery, source_id is marked processed to prevent double-posting and reminder error is logged."""
+    from src.destination_client import ScheduledReminderResult
+
+    extraction = LLMExtraction(
+        summary="Scope frozen.",
+        decisions=[],
+        action_items=[
+            ActionItem(
+                task="Finalize the Slack API wrapper",
+                owner="Yannick",
+                due_date="2026-12-21",
+                priority=Priority.HIGH,
+            )
+        ],
+    )
+    mock_openai = MagicMock()
+    mock_openai.responses.parse.return_value = _make_openai_response(extraction)
+
+    cfg = Config(openai_api_key="sk-test", slack_bot_token="xoxb-test", slack_channel_id="C08TEST")
+    transformer = LLMTransformer(cfg, openai_client=mock_openai, sleep_fn=lambda _: None)
+    mock_slack = MagicMock()
+    mock_slack.deliver_extraction.return_value = SlackDeliveryResult(
+        source_id="mtg-2026-12-14-002",
+        status="partial_delivery",
+        slack_post=SlackPostResult(ok=True, channel="C08TEST", ts="1797411378.000100"),
+        scheduled_reminders=[
+            ScheduledReminderResult(
+                task="Finalize the Slack API wrapper",
+                owner="Yannick",
+                needs_owner_review=False,
+                due_date="2026-12-21",
+                reminder_scheduled=False,
+                scheduled_message_id=None,
+                post_at=None,
+                skip_reason="schedule_failed: Slack API rejected chat.scheduleMessage: error=time_in_past",
+            )
+        ],
+        message_text="brief",
+    )
+
+    store = DuplicateStore(tmp_path / "processed_ids.json")
+    fail_out = tmp_path / "failure_evidence.json"
+
+    record = run_integration(
+        PROJECT_ROOT / "examples" / "input_valid.json",
+        config=cfg,
+        transformer=transformer,
+        slack_client=mock_slack,
+        duplicate_store=store,
+        llm_response_path=tmp_path / "llm_response.json",
+        output_record_path=tmp_path / "output_record.json",
+        failure_evidence_path=fail_out,
+    )
+
+    assert record["status"] == "partial_delivery"
+    assert store.is_duplicate("mtg-2026-12-14-002") is True
+    evidence = json.loads(fail_out.read_text(encoding="utf-8"))
+    assert len(evidence) == 1
+    assert evidence[0]["failed_stage"] == "slack_reminder"
+    assert evidence[0]["slack_called"] is True

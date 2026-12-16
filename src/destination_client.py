@@ -5,17 +5,23 @@ from __future__ import annotations
 import time
 from datetime import datetime
 from typing import Any, Callable, Optional
+from zoneinfo import ZoneInfo
 
 import requests
 from pydantic import BaseModel, ConfigDict
 
 from src.output_validation import ActionItem, LLMExtraction, Priority
-from src.resilience import CircuitBreaker, exponential_backoff_with_jitter
+from src.resilience import (
+    CircuitBreaker,
+    CircuitBreakerOpenError,
+    exponential_backoff_with_jitter,
+)
 
 SLACK_POST_MESSAGE_URL = "https://slack.com/api/chat.postMessage"
 SLACK_SCHEDULE_MESSAGE_URL = "https://slack.com/api/chat.scheduleMessage"
 UNASSIGNED_OWNER_LABEL = "Unassigned (needs review)"
 SKIPPED_REMINDER_FLAG = "[No valid due date — reminder skipped]"
+DEFAULT_REMINDER_TIMEZONE = "Europe/Berlin"
 
 __all__ = [
     "ActionItem",
@@ -116,23 +122,24 @@ def compute_due_reminder_timestamp(
     due_date: Optional[str],
     *,
     now: Optional[datetime] = None,
+    timezone_name: str = DEFAULT_REMINDER_TIMEZONE,
 ) -> Optional[int]:
-    """Parse ISO YYYY-MM-DD and return Unix timestamp for 09:00 local time if strictly in the future.
+    """Parse ISO YYYY-MM-DD and return Unix timestamp for 09:00 in `timezone_name` if strictly in the future.
 
-    Returns None when `due_date` is None or when 09:00 local time on `due_date` is <= `now`.
+    Returns None when `due_date` is None or when 09:00 in `timezone_name` on `due_date` is <= `now`.
     """
     if not due_date:
         return None
 
     parsed_date = datetime.strptime(due_date, "%Y-%m-%d").date()
-    local_tz = datetime.now().astimezone().tzinfo
+    tz = ZoneInfo(timezone_name)
 
     if now is None:
-        reference_now = datetime.now(local_tz)
+        reference_now = datetime.now(tz)
     elif now.tzinfo is not None:
-        reference_now = now
+        reference_now = now.astimezone(tz)
     else:
-        reference_now = now.replace(tzinfo=local_tz)
+        reference_now = now.replace(tzinfo=tz)
 
     scheduled_dt = datetime(
         year=parsed_date.year,
@@ -141,7 +148,7 @@ def compute_due_reminder_timestamp(
         hour=9,
         minute=0,
         second=0,
-        tzinfo=reference_now.tzinfo,
+        tzinfo=tz,
     )
     if scheduled_dt <= reference_now:
         return None
@@ -155,6 +162,7 @@ def format_task_brief(
     meeting_date: str,
     extraction: LLMExtraction,
     now: Optional[datetime] = None,
+    timezone_name: str = DEFAULT_REMINDER_TIMEZONE,
 ) -> str:
     """Deterministically format the Slack task brief with a `source_id` footer."""
     lines: list[str] = [
@@ -176,9 +184,13 @@ def format_task_brief(
     else:
         for item in extraction.action_items:
             owner_display, _ = normalize_owner(item.owner)
-            post_at = compute_due_reminder_timestamp(item.due_date, now=now)
+            post_at = compute_due_reminder_timestamp(
+                item.due_date,
+                now=now,
+                timezone_name=timezone_name,
+            )
             if post_at is not None:
-                due_display = f"Due: {item.due_date}"
+                due_display = f"Due: {item.due_date} (09:00 {timezone_name})"
             else:
                 due_display = SKIPPED_REMINDER_FLAG
 
@@ -311,6 +323,7 @@ class SlackClient:
         meeting_date: str,
         extraction: LLMExtraction,
         now: Optional[datetime] = None,
+        timezone_name: str = DEFAULT_REMINDER_TIMEZONE,
     ) -> tuple[SlackPostResult, str]:
         """Post the formatted meeting brief to Slack `chat.postMessage` with a `source_id` footer."""
         message_text = format_task_brief(
@@ -319,6 +332,7 @@ class SlackClient:
             meeting_date=meeting_date,
             extraction=extraction,
             now=now,
+            timezone_name=timezone_name,
         )
         data = self._post_json(
             SLACK_POST_MESSAGE_URL,
@@ -339,10 +353,15 @@ class SlackClient:
         meeting_title: str,
         item: ActionItem,
         now: Optional[datetime] = None,
+        timezone_name: str = DEFAULT_REMINDER_TIMEZONE,
     ) -> ScheduledReminderResult:
         """Schedule a Slack reminder via `chat.scheduleMessage` if `due_date` is a valid future date."""
         owner_display, needs_owner_review = normalize_owner(item.owner)
-        post_at = compute_due_reminder_timestamp(item.due_date, now=now)
+        post_at = compute_due_reminder_timestamp(
+            item.due_date,
+            now=now,
+            timezone_name=timezone_name,
+        )
 
         if post_at is None:
             reason = "missing_due_date" if item.due_date is None else "past_due_date"
@@ -360,7 +379,7 @@ class SlackClient:
         reminder_text = (
             f"*Due-Date Reminder ({meeting_title})*\n"
             f"• [{item.priority.value.upper()}] {item.task}\n"
-            f"• Owner: {owner_display} | Due: {item.due_date}\n"
+            f"• Owner: {owner_display} | Due: {item.due_date} (09:00 {timezone_name})\n"
             f"_source_id: `{source_id}`_"
         )
         data = self._post_json(
@@ -391,8 +410,9 @@ class SlackClient:
         meeting_date: str,
         extraction: LLMExtraction,
         now: Optional[datetime] = None,
+        timezone_name: str = DEFAULT_REMINDER_TIMEZONE,
     ) -> SlackDeliveryResult:
-        """Post the task brief and schedule reminders for all action items with valid future due dates."""
+        """Post the task brief and schedule reminders; degrade gracefully to `partial_delivery` if a reminder fails."""
         post_result, message_text = self.post_task_brief(
             channel_id=channel_id,
             source_id=source_id,
@@ -400,20 +420,42 @@ class SlackClient:
             meeting_date=meeting_date,
             extraction=extraction,
             now=now,
+            timezone_name=timezone_name,
         )
-        reminders = [
-            self.schedule_due_reminder(
-                channel_id=channel_id,
-                source_id=source_id,
-                meeting_title=meeting_title,
-                item=item,
-                now=now,
-            )
-            for item in extraction.action_items
-        ]
+        reminders: list[ScheduledReminderResult] = []
+        any_reminder_failed = False
+
+        for item in extraction.action_items:
+            try:
+                reminders.append(
+                    self.schedule_due_reminder(
+                        channel_id=channel_id,
+                        source_id=source_id,
+                        meeting_title=meeting_title,
+                        item=item,
+                        now=now,
+                        timezone_name=timezone_name,
+                    )
+                )
+            except (SlackAPIError, CircuitBreakerOpenError) as exc:
+                any_reminder_failed = True
+                owner_display, needs_owner_review = normalize_owner(item.owner)
+                reminders.append(
+                    ScheduledReminderResult(
+                        task=item.task,
+                        owner=owner_display,
+                        needs_owner_review=needs_owner_review,
+                        due_date=item.due_date,
+                        reminder_scheduled=False,
+                        scheduled_message_id=None,
+                        post_at=None,
+                        skip_reason=f"schedule_failed: {exc}",
+                    )
+                )
+
         return SlackDeliveryResult(
             source_id=source_id,
-            status="delivered",
+            status="partial_delivery" if any_reminder_failed else "delivered",
             slack_post=post_result,
             scheduled_reminders=reminders,
             message_text=message_text,

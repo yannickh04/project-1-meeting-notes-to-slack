@@ -14,5 +14,21 @@
     "message": "Duplicate source_id: mtg-2026-12-14-002 (already processed; skipped LLM and Slack calls).",
     "slack_called": false,
     "recorded_at": "2026-12-16T09:03:00Z"
+  },
+  {
+    "source_id": "mtg-2026-12-14-002",
+    "failed_stage": "llm_extraction",
+    "error_type": "LLMValidationError",
+    "message": "LLM output failed contract validation (Slack not called): Cohere output failed LLMExtraction validation: 1 validation error for LLMExtraction\n  Invalid JSON: expected ident at line 1 column 2 [type=json_invalid, input_value='Not JSON: here are your notes', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/json_invalid",
+    "slack_called": false,
+    "recorded_at": "2026-12-16T17:01:13Z"
+  },
+  {
+    "source_id": "mtg-2026-12-14-002",
+    "failed_stage": "slack_delivery",
+    "error_type": "SlackAPIError",
+    "message": "Slack delivery failed: Slack API rejected chat.postMessage: ok=False, error=invalid_auth",
+    "slack_called": true,
+    "recorded_at": "2026-12-16T17:01:13Z"
   }
 ]
