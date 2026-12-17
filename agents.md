@@ -106,21 +106,23 @@ python -m src.integration --input examples/input_invalid.json
 * **Python Runtime:** Always use **Python 3.11 or 3.12 with OpenSSL 3.x** (never macOS's built-in Python 3.9/LibreSSL, which triggers `urllib3` warnings and can break HTTPS calls).
 * **Cohere Fallback Model:** Cohere retired the legacy `command-r-plus` alias in September 2025; always use `command-a-03-2025` (verified against Cohere's live models endpoint).
 * **Secret-Safe Channel Routing:** Keep `slack_channel_id` omitted in `examples/input_valid.json` so live runs default to `SLACK_CHANNEL_ID` from `.env` without risking committing real channel IDs.
+* **Deterministic Grounding & Partial Delivery:** Verify extracted `owner`s against `participants` and `due_date`s against `transcript_text` in Python (sanitizing ungrounded values to `null`), schedule reminders in an explicit IANA timezone (`REMINDER_TIMEZONE=Europe/Berlin`), and record `partial_delivery` if a reminder fails after `chat.postMessage` succeeds so retries never double-post.
 
 ## 11. Definition of Done
 - [x] `contracts.md`, `agents.md`, and `README.md` are complete and consistent.
 - [x] Strict `Priority(str, Enum)` and `Optional` field constraints are enforced in `LLMExtraction`, and `InputPayload` validates transcript JSON with optional `slack_channel_id` defaulting to `.env`.
 - [x] Primary extraction uses stateless OpenAI Responses API (`client.responses.parse(..., text_format=LLMExtraction)`) with strict `instructions` vs. `user` `input` prompt-injection separation and clean `Config` model parameters.
 - [x] OpenAI failure or open Circuit Breaker triggers Cohere fallback (`command-a-03-2025`) validated through `LLMExtraction.model_validate_json(...)`.
+- [x] Deterministic grounding (`owner` in `participants`, `due_date` in `transcript_text`), `Europe/Berlin` reminder scheduling, and `partial_delivery` handling are implemented.
 - [x] Exact audit metadata (`provider_used`, `model_snapshot`, `response_id`, exact token counts) and `TokenBudgetManager` `DAILY_BUDGET_USD` enforcement are implemented and persisted in `examples/output_record.json`.
 - [x] Happy path runs end-to-end for a transcript JSON, posting a task summary and scheduled reminder to Slack.
-- [x] `pytest -v` passes (22/22 tests) covering:
+- [x] `pytest -v` passes (25/25 tests, 0 warnings) covering:
   1. Valid `client.responses.parse` extraction and `Enum` enforcement.
   2. Malformed JSON / missing required field / invalid `Enum` rejection (confirming Slack client is never called).
   3. OpenAI failure triggering Cohere fallback and passing through `LLMExtraction` validation.
   4. `TokenBudgetManager` budget-exceeded cutoff (`DAILY_BUDGET_USD`).
   5. Prompt-injection separation (verifying transcript text is only placed in `user` `input`, never in `instructions`).
-  6. All required failure cases in `contracts.md`.
+  6. Deterministic owner/due-date grounding, `Europe/Berlin` timezone, `partial_delivery`, and all required failure cases in `contracts.md`.
 - [x] Invalid data never reaches the Slack API.
-- [x] `examples/` contains valid/invalid inputs, LLM output, Slack delivery evidence, and failure evidence logs for 2 failure cases.
-- [x] Clean environment run (`pip install -r requirements.txt` + `pytest -v`) passes without errors.
+- [x] `examples/` contains valid/invalid inputs, LLM output, Slack delivery evidence, and failure evidence logs for 4 failure cases.
+- [x] Clean environment run (`pip install -r requirements.txt` with pinned versions + `pytest -v`) passes without errors.
